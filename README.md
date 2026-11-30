@@ -142,6 +142,31 @@ Covered: stock rules (negative/zero/foreign-workspace/concurrent adjustments,
 ledger consistency), purchase-order lifecycles (including concurrent receive),
 the role matrix, Zod schemas, and query scoping.
 
+## Deploying to Vercel
+
+Everything is pre-wired (`npm run build` regenerates the Prisma client,
+`engines` pins Node ≥ 22). One-time setup:
+
+```bash
+npx vercel login                      # browser auth
+npx vercel link                       # create/link the project
+
+# environment variables (production)
+npx vercel env add DATABASE_URL production   # paste the pooled Neon URL from .env.local
+npx vercel env add AUTH_SECRET production    # openssl rand -base64 32
+
+npm run deploy                        # deploys to production
+```
+
+Notes:
+
+- Use the **pooled** Neon URL (`…-pooler…`) for `DATABASE_URL` — direct
+  connections don't work well from serverless functions.
+- Migrations are applied from your machine (`npm run db:migrate`), not at
+  build time, so the deploy never touches the schema.
+- `trustHost: true` is already set, so the app works on `*.vercel.app`
+  without `AUTH_URL`; add it later if you attach a custom domain.
+
 ## Roadmap (v2)
 
 - Barcode scanning

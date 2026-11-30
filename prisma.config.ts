@@ -1,5 +1,5 @@
 import { config as loadEnv } from "dotenv";
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
 
 // Prisma CLI does not load env files automatically (v7). Prefer .env.local
 // so the config matches what the Next.js runtime reads.
@@ -12,6 +12,8 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    // Not env(): `prisma generate` must succeed on CI/build hosts where the
+    // variable may be absent — only migrate/connect actually needs it.
+    url: process.env.DATABASE_URL ?? "",
   },
 });
