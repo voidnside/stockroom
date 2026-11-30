@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Access role of a user inside a workspace.
+enum Role {
+  OWNER
+  STAFF
+}
+
+/// Why a stock movement happened. Movements are append-only; corrections
+/// are recorded as a new CORRECTION movement, never by editing history.
+enum MovementReason {
+  INITIAL
+  RESTOCK
+  SALE
+  DAMAGE
+  CORRECTION
+  RETURN
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String?
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships Membership[]
+  movements   StockMovement[]
+}
+
+/// A business (tenant). All inventory data is scoped to a workspace.
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  products    Product[]
+  suppliers   Supplier[]
+}
+
+model Membership {
+  id          String   @id @default(cuid())
+  userId      String
+  workspaceId String
+  role        Role     @default(OWNER)
+  createdAt   DateTime @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+model Supplier {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  email       String?
+  phone       String?
+  website     String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  products  Product[]
+
+  @@index([workspaceId])
+}
+
+model Product {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  supplierId        String?
+  name              String
+  /// Stock keeping unit, unique per workspace.
+  sku               String
+  description       String?
+  /// Unit of measure label, e.g. "unit", "kg", "box".
+  unit              String   @default("unit")
+  /// Current on-hand quantity. Authoritative balance; every change is
+  /// mirrored by an append-only StockMovement row.
+  quantity          Decimal  @default(0) @db.Decimal(14, 3)
+  /// Quantity at or below which the product shows up as low stock.
+  lowStockThreshold Decimal  @default(0) @db.Decimal(14, 3)
+  /// Archived products stay in history but drop out of the default list.
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  supplier  Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements StockMovement[]
+
+  @@unique([workspaceId, sku])
+  @@index([workspaceId, isActive])
+}
+
+/// Append-only stock ledger. One row per adjustment; never updated or deleted.
+model StockMovement {
+  id            String         @id @default(cuid())
+  productId     String
+  /// Who recorded it; null only if the user account was removed.
+  userId        String?
+  reason        MovementReason
+  /// Signed change applied to the product quantity.
+  delta         Decimal        @db.Decimal(14, 3)
+  /// Product quantity right after this movement (audit convenience).
+  quantityAfter Decimal        @db.Decimal(14, 3)
+  note          String?
+  createdAt     DateTime       @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt(sort: Desc)])
+}
