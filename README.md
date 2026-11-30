@@ -15,6 +15,9 @@ Built as a portfolio project to demonstrate **relational data modeling, role-bas
 - **Low-stock alerts** — per-product threshold, dashboard list, and a one-click filter
 - **Dashboard** — active products, low stock, out of stock, units on hand, recent activity
 - **Suppliers** — contact records linked to products
+- **Purchase orders** — draft → ordered → receive; receiving writes one RESTOCK movement per line in the same transaction (and can never double-apply, even under concurrent requests)
+- **CSV import** — two-phase upload: validate and preview first, then commit the whole file in one transaction
+- **Tests** — 49 Vitest tests covering stock rules, purchase-order lifecycles, permissions, validation, and query scoping
 
 ### The interesting part: safe stock updates
 
@@ -44,6 +47,8 @@ RETURNING "quantity"
 | Validation| Zod at every API boundary |
 | Styling   | Tailwind CSS 4 |
 | Caching   | Cache Components (`use cache: private` session reads, streaming via Suspense) |
+| CSV       | PapaParse (preview-then-commit import) |
+| Tests     | Vitest against a dedicated `stockroom_test` database |
 
 ## Getting started
 
@@ -62,6 +67,9 @@ npm run db:seed
 
 # 4. Run
 npm run dev
+
+# 5. Tests (creates + migrates a separate stockroom_test database)
+npm test
 ```
 
 ### Demo accounts (after seeding)
@@ -102,10 +110,14 @@ src/
 GET    /api/products                      list + ?search= &lowStock=true
 POST   /api/products                      create (opening qty → INITIAL movement)
 PATCH  /api/products/:id                  update metadata / archive
+POST   /api/products/import               CSV: mode=preview | mode=commit (multipart)
 POST   /api/products/:id/adjustments      record stock change (RESTOCK, SALE, …)
 GET    /api/products/:id/movements        append-only history
 GET/POST /api/suppliers                   list / create
 PATCH  /api/suppliers/:id                 update
+GET/POST /api/purchase-orders             list (?status=) / create draft
+GET    /api/purchase-orders/:id           detail with lines
+POST   /api/purchase-orders/:id/transition  order | receive | cancel
 GET    /api/dashboard/summary             counts + low-stock + recent activity
 GET/POST /api/workspaces                  list mine / create
 POST   /api/workspaces/active             switch active workspace
@@ -115,10 +127,24 @@ POST   /api/register                      create account + first workspace
 
 All endpoints re-check the session and workspace membership server-side — the UI never decides permissions.
 
+## Testing
+
+```bash
+npm test
+```
+
+Vitest runs against a dedicated `stockroom_test` database on the same Neon
+project (created and migrated automatically by the global setup) — a hard
+guard in `tests/helpers.ts` refuses to run if `DATABASE_URL` ever points
+anywhere else. Files run sequentially because they share that database.
+
+Covered: stock rules (negative/zero/foreign-workspace/concurrent adjustments,
+ledger consistency), purchase-order lifecycles (including concurrent receive),
+the role matrix, Zod schemas, and query scoping.
+
 ## Roadmap (v2)
 
-- CSV import and barcode scanning
-- Purchase orders linked to restock movements
+- Barcode scanning
 - Sales integration → true “what's selling” reporting
 - Invites by email, audit log page, notifications for low stock
 

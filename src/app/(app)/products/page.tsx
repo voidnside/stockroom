@@ -24,9 +24,16 @@ export default function ProductsPage({ searchParams }: PageProps<"/products">) {
             Everything in this workspace&apos;s catalog.
           </p>
         </div>
-        <Link href="/products/new">
-          <Button type="button">New product</Button>
-        </Link>
+        <div className="flex gap-2">
+          <Link href="/products/import">
+            <Button type="button" variant="secondary">
+              Import CSV
+            </Button>
+          </Link>
+          <Link href="/products/new">
+            <Button type="button">New product</Button>
+          </Link>
+        </div>
       </div>
 
       <Suspense fallback={<ProductsSkeleton />}>

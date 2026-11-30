@@ -3,7 +3,10 @@ import "server-only";
 import { Prisma, type MovementReason } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
-export type StockErrorCode = "NOT_FOUND" | "NEGATIVE_STOCK" | "INVALID_DELTA";
+export type StockErrorCode =
+  | "NOT_FOUND"
+  | "NEGATIVE_STOCK"
+  | "INVALID_DELTA";
 
 export class StockError extends Error {
   constructor(
@@ -22,18 +25,76 @@ export function toQuantity(value: number): Prisma.Decimal {
   return new Prisma.Decimal(value).toDecimalPlaces(QUANTITY_PRECISION);
 }
 
+type Tx = Prisma.TransactionClient;
+
 /**
- * Apply a stock adjustment atomically.
+ * Apply a guarded quantity change inside an existing transaction.
  *
- * The balance update and its ledger row happen in one transaction, and the
- * balance itself is changed with a guarded SQL UPDATE:
+ * The balance itself is changed with a guarded SQL UPDATE:
  *
  *     UPDATE ... SET quantity = quantity + $delta
  *     WHERE ... AND quantity + $delta >= 0
  *
  * The row lock taken by the UPDATE makes concurrent adjustments safe (no
  * lost updates), while the `>= 0` predicate makes negative stock impossible
- * even if application-level checks are bypassed.
+ * even if application-level checks are bypassed. Returns the new balance.
+ */
+export async function applyGuardedStockChange(
+  tx: Tx,
+  params: { workspaceId: string; productId: string; delta: Prisma.Decimal },
+): Promise<Prisma.Decimal> {
+  const { workspaceId, productId, delta } = params;
+
+  if (delta.isZero()) {
+    throw new StockError("INVALID_DELTA", "Quantity change cannot be zero");
+  }
+
+  const rows = await tx.$queryRaw<Array<{ quantity: unknown }>>`
+    UPDATE "Product"
+    SET "quantity" = "quantity" + ${delta.toString()},
+        "updatedAt" = NOW()
+    WHERE "id" = ${productId}
+      AND "workspaceId" = ${workspaceId}
+      AND "quantity" + ${delta.toString()} >= 0
+    RETURNING "quantity"
+  `;
+
+  if (rows.length === 0) {
+    // Distinguish "no such product" from "would go negative". The read is
+    // only used for the error message; the guarded UPDATE above remains
+    // the authority on the actual balance.
+    const product = await tx.product.findFirst({
+      where: { id: productId, workspaceId },
+      select: { id: true, quantity: true },
+    });
+    if (!product) throw new StockError("NOT_FOUND", "Product not found");
+    throw new StockError(
+      "NEGATIVE_STOCK",
+      `Adjustment of ${delta} would make stock negative (current balance: ${product.quantity})`,
+    );
+  }
+
+  return new Prisma.Decimal(String(rows[0].quantity));
+}
+
+/** Append one ledger row. Movements are never updated or deleted. */
+export async function recordMovement(
+  tx: Tx,
+  params: {
+    productId: string;
+    userId: string;
+    reason: MovementReason;
+    delta: Prisma.Decimal;
+    quantityAfter: Prisma.Decimal;
+    note?: string;
+  },
+) {
+  return tx.stockMovement.create({ data: params });
+}
+
+/**
+ * Apply a stock adjustment atomically: guarded balance update + ledger row
+ * in one transaction.
  */
 export async function adjustStock(params: {
   workspaceId: string;
@@ -46,47 +107,20 @@ export async function adjustStock(params: {
   const { workspaceId, productId, userId, reason, note } = params;
   const delta = toQuantity(params.delta);
 
-  if (delta.isZero()) {
-    throw new StockError("INVALID_DELTA", "Quantity change cannot be zero");
-  }
-
   return db.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<Array<{ quantity: unknown }>>`
-      UPDATE "Product"
-      SET "quantity" = "quantity" + ${delta.toString()},
-          "updatedAt" = NOW()
-      WHERE "id" = ${productId}
-        AND "workspaceId" = ${workspaceId}
-        AND "quantity" + ${delta.toString()} >= 0
-      RETURNING "quantity"
-    `;
+    const quantityAfter = await applyGuardedStockChange(tx, {
+      workspaceId,
+      productId,
+      delta,
+    });
 
-    if (rows.length === 0) {
-      // Distinguish "no such product" from "would go negative". The read is
-      // only used for the error message; the guarded UPDATE above remains
-      // the authority on the actual balance.
-      const product = await tx.product.findFirst({
-        where: { id: productId, workspaceId },
-        select: { id: true, quantity: true },
-      });
-      if (!product) throw new StockError("NOT_FOUND", "Product not found");
-      throw new StockError(
-        "NEGATIVE_STOCK",
-        `Adjustment of ${delta} would make stock negative (current balance: ${product.quantity})`,
-      );
-    }
-
-    const quantityAfter = new Prisma.Decimal(String(rows[0].quantity));
-
-    const movement = await tx.stockMovement.create({
-      data: {
-        productId,
-        userId,
-        reason,
-        delta,
-        quantityAfter,
-        note,
-      },
+    const movement = await recordMovement(tx, {
+      productId,
+      userId,
+      reason,
+      delta,
+      quantityAfter,
+      note,
     });
 
     return { movementId: movement.id, quantityAfter };
@@ -94,51 +128,56 @@ export async function adjustStock(params: {
 }
 
 /**
- * Create a product together with its opening balance. The INITIAL movement
- * explains where the first quantity came from, so the ledger is complete
- * from day one.
+ * Create a product together with its opening balance, inside an existing
+ * transaction (used by single-create and the CSV importer alike).
  */
-export async function createProductWithInitialStock(params: {
-  workspaceId: string;
-  userId: string;
-  supplierId?: string;
-  name: string;
-  sku: string;
-  description?: string;
-  unit: string;
-  lowStockThreshold: number;
-  initialQuantity: number;
-}) {
+export async function createProductInTransaction(
+  tx: Tx,
+  params: {
+    workspaceId: string;
+    userId: string;
+    supplierId?: string;
+    name: string;
+    sku: string;
+    description?: string;
+    unit: string;
+    lowStockThreshold: number;
+    initialQuantity: number;
+  },
+) {
   const initial = toQuantity(params.initialQuantity);
   const threshold = toQuantity(params.lowStockThreshold);
 
-  return db.$transaction(async (tx) => {
-    const product = await tx.product.create({
-      data: {
-        workspaceId: params.workspaceId,
-        supplierId: params.supplierId ?? null,
-        name: params.name,
-        sku: params.sku,
-        description: params.description,
-        unit: params.unit,
-        quantity: initial,
-        lowStockThreshold: threshold,
-      },
-    });
-
-    await tx.stockMovement.create({
-      data: {
-        productId: product.id,
-        userId: params.userId,
-        reason: "INITIAL",
-        delta: initial,
-        quantityAfter: initial,
-        note: "Opening balance",
-      },
-    });
-
-    return product;
+  const product = await tx.product.create({
+    data: {
+      workspaceId: params.workspaceId,
+      supplierId: params.supplierId ?? null,
+      name: params.name,
+      sku: params.sku,
+      description: params.description,
+      unit: params.unit,
+      quantity: initial,
+      lowStockThreshold: threshold,
+    },
   });
+
+  await recordMovement(tx, {
+    productId: product.id,
+    userId: params.userId,
+    reason: "INITIAL",
+    delta: initial,
+    quantityAfter: initial,
+    note: "Opening balance",
+  });
+
+  return product;
+}
+
+/** Create a product + opening balance in its own transaction. */
+export async function createProductWithInitialStock(
+  params: Parameters<typeof createProductInTransaction>[1],
+) {
+  return db.$transaction((tx) => createProductInTransaction(tx, params));
 }
 
 /** Update product metadata (never the quantity — that goes through adjustStock). */

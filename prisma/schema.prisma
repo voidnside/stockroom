@@ -43,9 +43,10 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships Membership[]
-  products    Product[]
-  suppliers   Supplier[]
+  memberships    Membership[]
+  products       Product[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
 }
 
 model Membership {
@@ -73,8 +74,9 @@ model Supplier {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  products  Product[]
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  products       Product[]
+  purchaseOrders PurchaseOrder[]
 
   @@index([workspaceId])
 }
@@ -99,12 +101,60 @@ model Product {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  supplier  Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  movements StockMovement[]
+  workspace          Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  supplier           Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  movements          StockMovement[]
+  purchaseOrderItems PurchaseOrderItem[]
 
   @@unique([workspaceId, sku])
   @@index([workspaceId, isActive])
+}
+
+/// Lifecycle of a purchase order. RECEIVED is terminal: receiving it
+/// writes RESTOCK movements for every line, in one transaction.
+enum PurchaseOrderStatus {
+  DRAFT
+  ORDERED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id          String              @id @default(cuid())
+  workspaceId String
+  supplierId  String?
+  /// Human reference, unique per workspace: PO-0001, PO-0002, …
+  number      String
+  status      PurchaseOrderStatus @default(DRAFT)
+  notes       String?
+  /// When the order was placed with the supplier.
+  orderedAt   DateTime?
+  /// When stock was received against this order.
+  receivedAt  DateTime?
+  receivedBy  String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  supplier  Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  items     PurchaseOrderItem[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status])
+}
+
+model PurchaseOrderItem {
+  id              String   @id @default(cuid())
+  purchaseOrderId String
+  productId       String
+  quantity        Decimal  @db.Decimal(14, 3)
+  /// Unit cost captured when the order was created (informational in v1).
+  unitCost        Decimal? @db.Decimal(14, 2)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId])
 }
 
 /// Append-only stock ledger. One row per adjustment; never updated or deleted.

@@ -11,7 +11,15 @@ function createPrismaClient(): PrismaClient {
   const adapter = new PrismaPg({
     connectionString: process.env.DATABASE_URL,
   });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({
+    adapter,
+    // Neon sits across the network: give connections and interactive
+    // transactions headroom beyond Prisma's 2s/5s defaults.
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 15_000,
+    },
+  });
 }
 
 export const db = globalForPrisma.prisma ?? createPrismaClient();

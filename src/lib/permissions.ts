@@ -13,6 +13,7 @@ export type Action =
   | "supplier.create"
   | "supplier.update"
   | "stock.adjust"
+  | "purchaseorder.manage"
   | "member.manage"
   | "workspace.manage";
 
@@ -22,6 +23,7 @@ const STAFF_ACTIONS: readonly Action[] = [
   "supplier.create",
   "supplier.update",
   "stock.adjust",
+  "purchaseorder.manage",
 ];
 
 /** Role check used by every mutating route handler. */
