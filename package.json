@@ -8,7 +8,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "prisma generate && next typegen && tsc --noEmit",
     "db:dev": "node scripts/dev-db.mjs",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
