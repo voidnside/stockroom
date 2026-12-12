@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # .env.local is gitignored; a fresh checkout copies the template,
+      # exactly as the README says.
+      - name: Configure environment
+        run: cp .env.example .env.local
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The README promises a zero-install database; prove it on a clean
+      # machine, then migrate and seed the same way a fresh checkout would.
+      - name: Start embedded PostgreSQL
+        run: |
+          nohup npm run db:dev > /tmp/db.log 2>&1 &
+          for i in $(seq 1 60); do
+            if node -e "const net=require('net');const s=net.connect(5434,'127.0.0.1');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1))"; then
+              echo "PostgreSQL is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "PostgreSQL failed to start"; cat /tmp/db.log; exit 1
+
+      - name: Apply migrations
+        run: npm run db:migrate
+
+      - name: Seed demo data
+        run: npm run db:seed
+
+      # The suite derives its own stockroom_test database from DATABASE_URL
+      # and never touches the dev data.
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

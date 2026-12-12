@@ -4,6 +4,15 @@ Inventory management for small businesses — track products, suppliers, and eve
 
 Built as a portfolio project to demonstrate **relational data modeling, role-based access, transactional stock updates, and useful reporting**.
 
+## Status
+
+Complete and tested locally, **not deployed** — there is no hosted demo.
+Everything runs on your own machine (or your own database); the optional
+Vercel wiring at the bottom of this README is provided but unused. The
+demo accounts and rows created by the seed are **development-only sample
+data** for exploring the role matrix and dashboards — never production
+content.
+
 ## Features (v1)
 
 - **Authentication** — email/password accounts (Auth.js), each signup gets its own workspace
@@ -53,26 +62,33 @@ RETURNING "quantity"
 ## Getting started
 
 ```bash
-# 1. Environment — copy and fill in .env.local
-#    DATABASE_URL  = your Neon/Postgres connection string
-#    AUTH_SECRET   = generate with: openssl rand -base64 32
+# 1. Environment — copy the template (embedded-database defaults)
+cp .env.example .env.local
+#    Prefer your own server or Neon? Replace DATABASE_URL there instead,
+#    and generate AUTH_SECRET with: openssl rand -base64 32
 
 # 2. Install
 npm install
 
-# 3. Migrate + generate client + seed demo data
+# 3. Database — either the embedded server (no install, nothing to sign up
+#    for) …
+npm run db:dev            # keep it running in a second terminal
+
+#    … then migrate + seed demo data
 npx prisma migrate dev
-npx prisma generate
 npm run db:seed
 
 # 4. Run
 npm run dev
 
-# 5. Tests (creates + migrates a separate stockroom_test database)
+# 5. Tests (derives a separate stockroom_test database automatically)
 npm test
 ```
 
-### Demo accounts (after seeding)
+### Demo accounts (after seeding — development-only)
+
+These accounts exist only in your local database; the seed never runs
+against production.
 
 | Role  | Email                 | Password      |
 |-------|-----------------------|---------------|
@@ -133,8 +149,9 @@ All endpoints re-check the session and workspace membership server-side — the 
 npm test
 ```
 
-Vitest runs against a dedicated `stockroom_test` database on the same Neon
-project (created and migrated automatically by the global setup) — a hard
+Vitest runs against a dedicated `stockroom_test` database **on the same
+server** as the configured `DATABASE_URL` (created and migrated
+automatically by the global setup) — a hard
 guard in `tests/helpers.ts` refuses to run if `DATABASE_URL` ever points
 anywhere else. Files run sequentially because they share that database.
 
@@ -142,10 +159,11 @@ Covered: stock rules (negative/zero/foreign-workspace/concurrent adjustments,
 ledger consistency), purchase-order lifecycles (including concurrent receive),
 the role matrix, Zod schemas, and query scoping.
 
-## Deploying to Vercel
+## Deploying to Vercel (optional — not currently deployed)
 
 Everything is pre-wired (`npm run build` regenerates the Prisma client,
-`engines` pins Node ≥ 22). One-time setup:
+`engines` pins Node ≥ 22), but the app is **not hosted anywhere today**;
+this section is a record of the one-time setup if you ever want to:
 
 ```bash
 npx vercel login                      # browser auth
