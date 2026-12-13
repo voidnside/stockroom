@@ -69,7 +69,7 @@ RETURNING "quantity"
 |-----------|--------|
 | Framework | Next.js 16 (App Router, Server Components, Route Handlers) |
 | Language  | TypeScript (strict) |
-| Database  | PostgreSQL (Neon) + Prisma 7 |
+| Database  | PostgreSQL 14+ (embedded locally, Neon optional) + Prisma 7 |
 | Auth      | Auth.js v5 (credentials, JWT sessions) |
 | Validation| Zod at every API boundary |
 | Styling   | Tailwind CSS 4 |
