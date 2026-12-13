@@ -18,12 +18,15 @@ content.
 **Dashboard — active products, low stock and units on hand**
 
 ![Dashboard with stat cards: 13 active products, 7 low stock, 131 units on hand](docs/screenshots/01-dashboard.jpeg)
+
 **Purchase order — draft until lines are received into stock**
 
 ![PO-0001 detail page with a Cordless Drill line item and estimated total](docs/screenshots/02-purchase-order.jpeg)
+
 **CSV import — preview first, commit the whole file in one transaction**
 
 ![Import page listing required CSV columns and a template preview](docs/screenshots/03-import-csv.jpeg)
+
 **Stock adjustment writes the append-only movement ledger**
 
 ![Product page showing a new balance of 22 above the movement history table](docs/screenshots/04-adjustment.jpeg)
